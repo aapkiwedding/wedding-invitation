@@ -359,7 +359,20 @@ footer p{margin:0;padding-top:8px}
 .dock svg{width:18px;height:18px;flex:none}
 .music{position:fixed;top:calc(12px + var(--st));right:calc(12px + var(--sr));z-index:70;display:flex;gap:6px}
 .music .icon-btn{width:44px;height:44px;background:rgba(62,7,20,.88);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.music{align-items:center;flex-direction:row-reverse}
 .music .icon-btn[aria-pressed=true]{background:var(--gold-light);color:var(--maroon-deep)}
+.music-btn{position:relative;border:1px solid rgba(230,201,136,.55)}
+.music-btn .eq{display:none;align-items:flex-end;gap:2.5px;height:16px}
+.music-btn .eq i{display:block;width:3px;height:100%;background:currentColor;border-radius:2px;transform-origin:bottom;animation:eq 1s ease-in-out infinite}
+.music-btn .eq i:nth-child(2){animation-delay:-.4s}.music-btn .eq i:nth-child(3){animation-delay:-.7s}.music-btn .eq i:nth-child(4){animation-delay:-.2s}
+.music-btn[aria-pressed=true] .eq{display:flex}
+.music-btn[aria-pressed=true] .i-note{display:none}
+@keyframes eq{0%,100%{transform:scaleY(.3)}50%{transform:scaleY(1)}}
+.music-btn[aria-pressed=false]::after{content:"";position:absolute;inset:-1px;border-radius:50%;border:1px solid var(--gold-light);animation:ring 2.2s ease-out infinite}
+@keyframes ring{from{transform:scale(1);opacity:.7}to{transform:scale(1.5);opacity:0}}
+.music-hint{font-size:12px;letter-spacing:.06em;color:#F7EBD3;background:rgba(62,7,20,.88);padding:6px 10px;border-radius:999px;transition:opacity .5s}
+.music-hint.gone{opacity:0;pointer-events:none}
+@media (prefers-reduced-motion:reduce){.music-btn .eq i,.music-btn::after{animation:none!important}}
 .toast{position:fixed;left:50%;bottom:calc(84px + var(--sb));transform:translate(-50%,20px);z-index:160;background:var(--gold-light);color:var(--maroon-deep);padding:12px 18px;border-radius:999px;font-size:14px;font-weight:600;
   opacity:0;pointer-events:none;transition:opacity .3s,transform .3s;max-width:calc(100vw - 32px);text-align:center;box-shadow:0 10px 30px -10px rgba(0,0,0,.5)}
 .toast.show{opacity:1;transform:translate(-50%,0)}
@@ -481,7 +494,10 @@ window.CONFIG = {
   ],
   photoCredit: "Placeholder photos: Jose Nicdao, AMISH THAKKAR, Love Arya, Mohit Maru, Aayush Rawat, Sean Williams and ANAND TYAGI on Unsplash.",
 
-  music: { src: "", title: "" },   // add a licensed track to show the music button
+  // Background music: put a licensed MP3 in assets/ and name it here.
+  // playOnOpen starts it softly when the guest taps the seal (a tap, so browsers allow it).
+  // Track: "Indian Wedding Instrumental" (supplied MP3). Use only music you have the rights to.
+  music: { src: "assets/music.mp3", title: "Wedding instrumental", playOnOpen: true },
 
   // "+91 00000 00000" is a deliberately invalid dummy number. WhatsApp opens but cannot deliver.
   rsvp: { name: "Kavita Rathore", whatsapp: "+91 00000 00000", deadline: "15 January 2027" },
@@ -654,12 +670,11 @@ window.CONFIG = {
 </nav>
 
 <div class="music" id="music" hidden>
-  <button class="icon-btn" type="button" id="music-toggle" aria-pressed="false" aria-label="Play music">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path class="i-play" d="M8 5.5v13l10-6.5z"/><path class="i-pause" d="M8 5v14M16 5v14" style="display:none"/></svg>
+  <button class="icon-btn music-btn" type="button" id="music-toggle" aria-pressed="false" aria-label="Play music">
+    <svg class="i-note" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 18V5.5l11-2V16"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg>
+    <span class="eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
   </button>
-  <button class="icon-btn" type="button" id="music-mute" aria-pressed="false" aria-label="Mute music" hidden>
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path class="i-vol" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="i-mute" d="M16 9.5l5 5M21 9.5l-5 5" style="display:none"/></svg>
-  </button>
+  <span class="music-hint" id="music-hint" aria-hidden="true">Tap for music</span>
   <audio id="audio" preload="none" loop></audio>
 </div>
 
@@ -1081,31 +1096,47 @@ window.CONFIG = {
     });
   });
 
-  /* ---------------- music (never autoplays) ---------------- */
+  /* ---------------- music (starts only after a tap) ---------------- */
+  var startMusic = function () {};
   safe('music', function () {
     var m = C.music || {};
     if (!has(m.src)) return;
-    var audio = $('#audio'), tog = $('#music-toggle'), mute = $('#music-mute');
-    audio.src = m.src; audio.volume = 0.6;
+    var audio = $('#audio'), tog = $('#music-toggle'), hint = $('#music-hint'), fadeT, wasPlaying = false;
+    var TARGET = 0.55;
+    audio.src = m.src; audio.volume = 0;
     $('#music').hidden = false;
+    setTimeout(function () { hint.classList.add('gone'); }, 6000);
+    function fade(to, ms, done) {
+      clearInterval(fadeT);
+      var from = audio.volume, t0 = Date.now();
+      fadeT = setInterval(function () {
+        var k = Math.min(1, (Date.now() - t0) / ms);
+        audio.volume = Math.max(0, Math.min(1, from + (to - from) * k));
+        if (k >= 1) { clearInterval(fadeT); if (done) done(); }
+      }, 50);
+    }
+    function play() {
+      hint.classList.add('gone');
+      audio.volume = 0;
+      var p = audio.play();
+      if (p && p.catch) p.catch(function () { /* blocked or missing: leave the button for the guest */ });
+      fade(TARGET, 2500);
+    }
+    function pause() { fade(0, 500, function () { audio.pause(); }); }
     function sync() {
       var playing = !audio.paused;
       tog.setAttribute('aria-pressed', String(playing));
       tog.setAttribute('aria-label', (playing ? 'Pause' : 'Play') + ' music' + (has(m.title) ? ': ' + m.title : ''));
-      tog.querySelector('.i-play').style.display = playing ? 'none' : '';
-      tog.querySelector('.i-pause').style.display = playing ? '' : 'none';
-      mute.hidden = !playing && !audio.muted;
-      mute.setAttribute('aria-pressed', String(audio.muted));
-      mute.setAttribute('aria-label', audio.muted ? 'Unmute music' : 'Mute music');
-      mute.querySelector('.i-vol').style.display = audio.muted ? 'none' : '';
-      mute.querySelector('.i-mute').style.display = audio.muted ? '' : 'none';
     }
-    tog.addEventListener('click', function () {
-      if (audio.paused) audio.play().catch(function () { toast('Music could not be played.'); }); else audio.pause();
-    });
-    mute.addEventListener('click', function () { audio.muted = !audio.muted; sync(); });
+    tog.addEventListener('click', function () { if (audio.paused) play(); else pause(); });
     audio.addEventListener('play', sync); audio.addEventListener('pause', sync);
     audio.addEventListener('error', function () { missing.push('Music file not found: ' + m.src); $('#music').hidden = true; });
+    // pause when the guest switches apps or tabs, resume when they come back
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) { wasPlaying = !audio.paused; if (wasPlaying) audio.pause(); }
+      else if (wasPlaying) play();
+    });
+    startMusic = function () { if (m.playOnOpen !== false && audio.paused) play(); };
     sync();
   });
 
@@ -1126,6 +1157,7 @@ window.CONFIG = {
       playHero();
     }
     $('#env-open').addEventListener('click', function () {
+      startMusic();
       if (reduceMotion) return finish();
       ov.classList.add('s1');
       setTimeout(function () { ov.classList.add('s2'); }, 550);
